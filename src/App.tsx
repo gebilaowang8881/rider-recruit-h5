@@ -98,6 +98,7 @@ export default function App() {
   const [exportBlob, setExportBlob] = useState('');
   const [editing, setEditing] = useState<FieldKey | null>(null);
   const [busy, setBusy] = useState(false);
+  const [agree, setAgree] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const sid = useMemo(getSid, []);
@@ -155,12 +156,37 @@ export default function App() {
     });
   }, [call]);
 
+  // 渠道入口：从 URL 的 source_channel 参数读取来源（海报二维码 / 渠道链接）
+  // ?reset=1 用于演示重置：清空本地状态与会话，便于反复走查
+  useEffect(() => {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      if (q.get('reset') === '1') {
+        localStorage.removeItem(STORE_KEY);
+        localStorage.removeItem(SID_KEY);
+        setState(load());
+      }
+      const fromUrl = q.get('source_channel');
+      if (fromUrl) {
+        setState((s) => ({ ...s, sourceChannel: fromUrl }));
+      }
+    } catch {
+      /* URL 解析失败时保持默认 */
+    }
+    // 只在首屏挂载时读取一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const filled = FIELDS.filter((f) => {
     const v = state.profile[f.key];
     return v !== undefined && String(v).trim() !== '';
   }).length;
 
-  const go = (step: Step) => setState((s) => ({ ...s, step }));
+  const go = (step: Step) => {
+    // 每次进入同意页都必须当场勾选，不复用历史同意状态，避免"绕过同意"
+    if (step === 'consent') setAgree(false);
+    setState((s) => ({ ...s, step }));
+  };
 
   async function submitConsent(declined: boolean) {
     if (declined) {
@@ -374,7 +400,17 @@ export default function App() {
               <input
                 type="checkbox"
                 data-testid="consent-checkbox"
-                onChange={(e) => setState((s) => ({ ...s, consent: e.target.checked ? { version: CONSENT_VERSION, consented_at: '', source_channel: s.sourceChannel, declined: false } : null }))}
+                checked={agree}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  setAgree(on);
+                  setState((s) => ({
+                    ...s,
+                    consent: on
+                      ? { version: CONSENT_VERSION, consented_at: '', source_channel: s.sourceChannel, declined: false }
+                      : null
+                  }));
+                }}
               />
               <span>
                 我已阅读并同意《个人信息告知同意书》（版本 {CONSENT_VERSION}），同意收集上述 7 项信息用于报名。
@@ -382,7 +418,7 @@ export default function App() {
             </label>
             <button
               className="btn"
-              disabled={!state.consent || state.consent.declined}
+              disabled={!agree}
               onClick={() => void submitConsent(false)}
               data-testid="consent-accept"
             >
@@ -423,7 +459,14 @@ export default function App() {
                 </div>
               );
             })}
-            {(() => {
+            {filled >= 7 && (
+              <div className="card tint" data-testid="chat-done">
+                <p style={{ margin: 0 }}>
+                  <b>7 项信息已填完</b>，可以去选站点预约面试了。
+                </p>
+              </div>
+            )}
+            {filled < 7 && (() => {
               const cur = FIELDS[chatIdx] || FIELDS[FIELDS.length - 1];
               const opts = cur.key === 'site' ? sites.map((s) => s.name) : cur.options || [];
               return (

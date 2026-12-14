@@ -84,24 +84,45 @@ test('2. 未勾选同意无法开始；拒绝同意的出口可用', async ({ pa
 
 test('3. AI 身份标识在每一屏都可见', async ({ page }) => {
   await gotoFresh(page);
-  const steps = [
-    async () => {},
-    async () => page.getByTestId('start-btn').click(),
-    async () => {
-      await page.getByTestId('consent-checkbox').check();
-      await page.getByTestId('consent-accept').click();
-    },
-    async () => page.getByTestId('to-policy').click(),
-    async () => page.getByText('返回继续填写').click(),
-    async () => page.getByTestId('to-site').click(),
-    async () => page.getByTestId('site-S-01').click(),
-    async () => page.getByTestId('to-appointment').click()
-  ];
-  for (const act of steps) {
-    await act();
+  await expect(page.getByTestId('ai-badge')).toContainText('本服务由 AI 提供');
+
+  const assertBadge = async () => {
     await expect(page.getByTestId('ai-badge')).toBeVisible();
     await expect(page.getByTestId('ai-badge')).toContainText('本服务由 AI 提供');
-  }
+  };
+
+  await page.getByTestId('start-btn').click();
+  await assertBadge(); // 同意页
+
+  await page.getByTestId('consent-checkbox').check();
+  await page.getByTestId('consent-accept').click();
+  await assertBadge(); // 报名页
+
+  await page.getByTestId('to-policy').click();
+  await assertBadge(); // 政策问答
+  await page.getByText('返回继续填写').click();
+
+  await page.getByTestId('to-profile').click();
+  await assertBadge(); // 我的信息
+  await page.getByText('返回').click();
+
+  // 填够 3 项后解锁「去选站点」
+  await page.getByTestId('chat-input').fill('张三');
+  await page.getByTestId('chat-submit').click();
+  await page.getByTestId('chat-input').fill('13800000000');
+  await page.getByTestId('chat-submit').click();
+  await page.getByTestId('chip-city').filter({ hasText: '测试市' }).first().click();
+
+  await page.getByTestId('to-site').click();
+  await assertBadge(); // 选站点
+
+  await page.getByTestId('site-S-01').click();
+  await page.getByTestId('to-appointment').click();
+  await assertBadge(); // 预约
+
+  await page.getByTestId('submit-appointment').click();
+  await expect(page.getByTestId('queue-no')).toBeVisible();
+  await assertBadge(); // 结果页
 });
 
 test('4. 三种宽度（375/390/414）无错位，150% 字体不溢出', async ({ page }) => {
@@ -139,17 +160,21 @@ test('5. 断网 10 秒后恢复，会话与进度不丢失', async ({ page, cont
   await expect(page.getByTestId('progress-text')).toContainText('2/7');
 
   await context.setOffline(true);
+  // 断网期间仍然继续填写：状态本地保存，接口请求失败触发离线提示
+  await page.getByTestId('chip-city').filter({ hasText: '测试市' }).first().click();
   await expect(page.getByTestId('offline-bar')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('progress-text')).toContainText('3/7');
 
   await page.waitForTimeout(10_000);
 
   await context.setOffline(false);
   await page.waitForTimeout(1_500);
 
-  await expect(page.getByTestId('progress-text')).toContainText('2/7');
+  await expect(page.getByTestId('progress-text')).toContainText('3/7');
   const persisted = await page.evaluate(() => localStorage.getItem('rr_1807_state_v1'));
   expect(persisted).toContain('张三');
   expect(persisted).toContain('13800000000');
+  expect(persisted).toContain('测试市');
 });
 
 test('6. 个人信息自助：查看、更正、导出、撤回授权后清空本地缓存', async ({ page }) => {

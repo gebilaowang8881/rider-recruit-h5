@@ -19,11 +19,13 @@ npm start
 ## 一条命令跑 E2E
 
 ```bash
-npx playwright install chromium   # 首次
 npm run test:e2e
 ```
 
-预期：6 个用例全绿。
+预期：**6 passed**。使用本机已装的 Microsoft Edge（`channel: 'msedge'`），无需下载浏览器内核；
+已装 Chrome 可把 `playwright.config.ts` 的 channel 改为 `'chrome'`。
+
+验证记录与截图见 [`VERIFICATION.md`](./VERIFICATION.md) 与 `screenshots/`。
 
 ## 走查路径（验收标准 1）
 
@@ -50,7 +52,8 @@ npm run test:e2e
 | 4 | 个人信息自助四项可用；撤回授权后清空本地缓存与会话 | `我的信息`：查看 / 更正 / 导出 / 删除并撤回授权；`revokeAll()` 清除 `localStorage` 状态与会话 ID |
 | 5 | 375/390/414 宽度无错位；系统字体 150% 不溢出（附截图） | 用例 4 三种宽度 + `html{font-size:24px}` 断言无横向溢出，截图落 `test-results/` |
 | 6 | 断网 10 秒后恢复，会话与进度不丢失 | 状态整体持久化到 `localStorage`；用例 5 真断网 10 秒后校验进度与字段 |
-| 7 | 关键流程有 E2E 测试，一条命令全绿，附验证记录 | Playwright 6 个用例，`npm run test:e2e` |
+| 7 | 关键流程有 E2E 测试，一条命令全绿，附验证记录 | Playwright 6 个用例，`npm run test:e2e`；记录见 `VERIFICATION.md` |
+| 5（截图） | 三宽度与 150% 字体截图 | `screenshots/width-375.png`、`width-390.png`、`width-414.png`、`font-150.png` |
 
 ## 目录结构
 
@@ -59,14 +62,17 @@ clawhunt-1807/
 ├── index.html
 ├── package.json
 ├── vite.config.ts          # /api 代理到 mock:8787
-├── playwright.config.ts    # mobile-chromium, 390x844
-├── scripts/dev.mjs         # 一条命令同时起 mock + H5
+├── playwright.config.ts    # 使用本机 Edge，390x844
+├── scripts/dev.mjs         # 一条命令同时起 mock + H5（端口占用自动复用）
 ├── mock/server.mjs         # 契约 v1 的 mock 实现（零依赖）
 ├── src/
 │   ├── main.tsx
 │   ├── App.tsx             # 状态机：8 个步骤
 │   └── styles.css          # 流式布局，无固定宽度
-└── tests/e2e.spec.ts       # 6 个 E2E 用例
+├── tests/e2e.spec.ts       # 6 个 E2E 用例
+├── screenshots/            # 验收截图（375/390/414 + 150% 字体）
+├── VERIFICATION.md         # 验证记录（用例与验收标准逐条对应）
+└── README.md
 ```
 
 ## 与「共用接口契约 v1」的对接点
