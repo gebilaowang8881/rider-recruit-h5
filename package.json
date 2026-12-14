@@ -1,0 +1,27 @@
+{
+  "name": "rider-recruit-h5",
+  "version": "1.0.0",
+  "private": true,
+  "description": "骑手招聘 Agent 化信息收集平台 · 任务 2/5 求职者端 H5（ClawHunt #1807 投标演示成果）",
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/dev.mjs",
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test:e2e": "playwright test",
+    "mock": "node mock/server.mjs"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}
