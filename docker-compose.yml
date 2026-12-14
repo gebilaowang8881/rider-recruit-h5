@@ -1,0 +1,25 @@
+services:
+  mock:
+    build: .
+    image: clawhunt-1807:local
+    command: ["node", "mock/server.mjs"]
+    environment:
+      - MOCK_PORT=8787
+    expose:
+      - "8787"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  h5:
+    build: .
+    image: clawhunt-1807:local
+    environment:
+      - VITE_API_TARGET=http://mock:8787
+    ports:
+      - "5173:5173"
+    depends_on:
+      mock:
+        condition: service_healthy

@@ -31,6 +31,17 @@ const FIELDS: FieldDef[] = [
 ];
 
 const CONSENT_VERSION = 'consent-2026-12-01';
+
+/** UI 字段 → 「共用接口契约 v1」candidate 字段名 */
+const KEY_MAP: Record<FieldKey, string> = {
+  name: 'name_token',
+  phone: 'phone_token',
+  city: 'area_text',
+  site: 'station_id',
+  available_date: 'start_text',
+  has_ebike: 'has_ebike',
+  shift: 'job_type'
+};
 const STORE_KEY = 'rr_1807_state_v1';
 const SID_KEY = 'rr_1807_sid';
 
@@ -41,7 +52,7 @@ type Consent = {
   declined: boolean;
 } | null;
 
-type Site = { id: string; city: string; name: string; quota_gap: number };
+type Site = { id: string; city: string; name: string; quota_gap: number; distance_km: number; slots: string[] };
 
 type Persisted = {
   step: Step;
@@ -91,7 +102,7 @@ export default function App() {
   const [offline, setOffline] = useState(false);
   const [notice, setNotice] = useState<string>('');
   const [sites, setSites] = useState<Site[]>([]);
-  const [answer, setAnswer] = useState<{ a: string; source: { doc: string; section: string; updated: string } | null; handoff?: boolean } | null>(null);
+  const [answer, setAnswer] = useState<{ a: string; source: { doc: string; section: string; updated: string } | null; disclaimer?: string | null; handoff?: boolean } | null>(null);
   const [chatIdx, setChatIdx] = useState(0);
   const [draft, setDraft] = useState('');
   const [voiceFallback, setVoiceFallback] = useState(false);
@@ -99,6 +110,7 @@ export default function App() {
   const [editing, setEditing] = useState<FieldKey | null>(null);
   const [busy, setBusy] = useState(false);
   const [agree, setAgree] = useState(false);
+  const [resultInfo, setResultInfo] = useState<{ phone?: string; notes?: string[] } | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const sid = useMemo(getSid, []);
@@ -114,7 +126,7 @@ export default function App() {
   const call = useCallback(
     async (path: string, init?: RequestInit) => {
       try {
-        const res = await fetch('/api' + path, {
+        const res = await fetch('/api/v1' + path, {
           ...init,
           headers: {
             'Content-Type': 'application/json',
@@ -150,9 +162,19 @@ export default function App() {
   }, [call]);
 
   useEffect(() => {
-    void call('/sites').then((r) => {
-      const list = (r.data as { sites?: Site[] }).sites;
-      if (list) setSites(list);
+    void call('/stations').then((r) => {
+      const raw = (r.data as { stations?: Array<Record<string, unknown>> }).stations;
+      if (!raw) return;
+      setSites(
+        raw.map((x) => ({
+          id: String(x.id),
+          city: String(x.area_text ?? ''),
+          name: String(x.name),
+          quota_gap: Number(x.open_quota ?? 0),
+          distance_km: Number(x.distance_km ?? 0),
+          slots: (x.slots as string[]) || []
+        }))
+      );
     });
   }, [call]);
 
@@ -230,7 +252,18 @@ export default function App() {
     const next = FIELDS.findIndex((f, i) => i > chatIdx && !(state.profile[f.key] || (f.key === key ? value : '')));
     setChatIdx((i) => Math.min(i + 1, FIELDS.length - 1));
     if (next >= 0) setChatIdx(next);
-    await call('/profile', { method: 'POST', body: JSON.stringify({ fields: { [key]: value } }) });
+    await call('/profile', { method: 'POST', body: JSON.stringify({ fields: { [KEY_MAP[key]]: value } }) });
+  }
+
+  /** 我的信息 → 更正：走 PATCH /me（契约里个人信息更正接口） */
+  async function correctField(key: FieldKey, value: string) {
+    setState((s) => ({ ...s, profile: { ...s.profile, [key]: value } }));
+    setEditing(null);
+    const r = await call('/me', {
+      method: 'PATCH',
+      body: JSON.stringify({ fields: { [KEY_MAP[key]]: value } })
+    });
+    if (!r.ok) setNotice('网络中断，更正已本地保存，恢复后自动同步');
   }
 
   function startVoice() {
@@ -267,8 +300,18 @@ export default function App() {
 
   async function askPolicy(topic: string) {
     const r = await call('/policy/answer?topic=' + encodeURIComponent(topic));
-    const d = r.data as { answer?: string; source?: { doc: string; section: string; updated: string } | null; handoff?: boolean };
-    setAnswer({ a: d.answer || '暂时无法回答', source: d.source || null, handoff: d.handoff });
+    const d = r.data as {
+      answer?: string;
+      source?: { doc: string; section: string; updated: string } | null;
+      disclaimer?: string | null;
+      handoff?: boolean;
+    };
+    setAnswer({
+      a: d.answer || '暂时无法回答',
+      source: d.source || null,
+      disclaimer: d.disclaimer || null,
+      handoff: d.handoff
+    });
   }
 
   async function transferHuman() {
@@ -281,18 +324,39 @@ export default function App() {
     const site = sites.find((x) => x.id === state.siteId);
     if (!site) return;
     setBusy(true);
-    const r = await call('/appointment', {
+    const r = await call('/bookings', {
       method: 'POST',
-      body: JSON.stringify({ site_id: site.id, slot: state.appointment?.slot || '2026-12-20 10:00' })
+      body: JSON.stringify({
+        station_id: site.id,
+        slot_start: state.appointment?.slot || site.slots[0] || '2026-12-20 10:00'
+      })
     });
     setBusy(false);
-    const d = r.data as { appointment?: { site_id: string; site_name: string; slot: string }; queue_no?: string };
+    if (!r.ok) {
+      setNotice((r.data as { message?: string }).message || '预约失败，请换个站点或时段');
+      return;
+    }
+    const d = r.data as {
+      booking?: { station_id: string; station_name: string; slot_start: string };
+      queue_no?: string;
+      station_phone_masked?: string;
+      checkin_notes?: string[];
+    };
+    setResultInfo({ phone: d.station_phone_masked, notes: d.checkin_notes });
     setState((s) => ({
       ...s,
-      appointment: d.appointment || { site_id: site.id, site_name: site.name, slot: '2026-12-20 10:00' },
+      appointment: d.booking
+        ? { site_id: d.booking.station_id, site_name: d.booking.station_name, slot: d.booking.slot_start }
+        : { site_id: site.id, site_name: site.name, slot: site.slots[0] || '2026-12-20 10:00' },
       queueNo: d.queue_no || 'A01',
       step: 'result'
     }));
+  }
+
+  async function cancelBooking() {
+    await call('/bookings/cancel', { method: 'POST', body: '{}' });
+    setState((s) => ({ ...s, appointment: null, queueNo: null, step: 'site' }));
+    setNotice('已取消预约，可重新选择站点与时段');
   }
 
   async function exportData() {
@@ -559,6 +623,11 @@ export default function App() {
                     无明确出处，已转人工核实
                   </div>
                 )}
+                {answer.disclaimer && (
+                  <div className="source" data-testid="policy-disclaimer">
+                    {answer.disclaimer}
+                  </div>
+                )}
               </div>
             )}
             <button className="btn ghost" onClick={() => go('chat')}>
@@ -586,8 +655,8 @@ export default function App() {
                   <span className="tag">{s.city}</span>
                 </span>
                 <span className="gap">
-                  {s.quota_gap > 0 ? `缺 ${s.quota_gap} 人` : '已满'}
-                  <span className={'tag ' + (s.quota_gap > 0 ? 'ok' : 'no')}>{s.quota_gap > 0 ? '可报' : '停招'}</span>
+                  距 {s.distance_km.toFixed(1)} km · {s.quota_gap > 0 ? `在招 ${s.quota_gap} 人` : '已满'}
+                  <span className={'tag ' + (s.quota_gap > 0 ? 'ok' : 'no')}>{s.quota_gap > 0 ? '可约' : '停招'}</span>
                 </span>
               </div>
             ))}
@@ -607,7 +676,7 @@ export default function App() {
             <div className="field">
               <label>到站时段</label>
               <select
-                value={state.appointment?.slot || '2026-12-20 10:00'}
+                value={state.appointment?.slot || (sites.find((x) => x.id === state.siteId)?.slots || [])[0] || ''}
                 onChange={(e) =>
                   setState((s) => ({
                     ...s,
@@ -616,9 +685,11 @@ export default function App() {
                 }
                 data-testid="slot-select"
               >
-                <option value="2026-12-20 10:00">2026-12-20 10:00</option>
-                <option value="2026-12-20 14:00">2026-12-20 14:00</option>
-                <option value="2026-12-21 09:30">2026-12-21 09:30</option>
+                {((sites.find((x) => x.id === state.siteId)?.slots) || []).map((sl) => (
+                  <option key={sl} value={sl}>
+                    {sl}
+                  </option>
+                ))}
               </select>
             </div>
             <button className="btn" disabled={busy} onClick={() => void submitAppointment()} data-testid="submit-appointment">
@@ -647,6 +718,27 @@ export default function App() {
             <p className="small">
               招聘专员会按排队顺序核实信息，录用与淘汰由人工确认。可随时在「我的信息」中查看或删除。
             </p>
+            <div className="card">
+              <p style={{ margin: '0 0 0.4rem' }}>
+                <b>到站须知</b>
+              </p>
+              <ul className="clean small" style={{ margin: 0 }}>
+                {(resultInfo?.notes || ['携带本人手机号到站', '到站出示排队号']).map((n) => (
+                  <li key={n}>{n}</li>
+                ))}
+              </ul>
+              <div className="row" style={{ marginTop: '0.6rem' }}>
+                <a className="btn mini ghost" href="tel:02100000000" data-testid="call-station">
+                  拨打站长电话 {resultInfo?.phone || '021-****-0000'}
+                </a>
+                <button className="btn mini ghost" onClick={() => go('appointment')} data-testid="rebook">
+                  改约
+                </button>
+                <button className="btn mini ghost" onClick={() => void cancelBooking()} data-testid="cancel-booking">
+                  取消预约
+                </button>
+              </div>
+            </div>
             <button className="btn ghost" onClick={() => go('profile')} data-testid="to-profile-2">
               查看我的信息
             </button>
@@ -672,8 +764,7 @@ export default function App() {
                           <input
                             defaultValue={state.profile[f.key] || ''}
                             onBlur={(e) => {
-                              void saveField(f.key, e.target.value.trim());
-                              setEditing(null);
+                              void correctField(f.key, e.target.value.trim());
                             }}
                             data-testid={`edit-${f.key}`}
                           />
@@ -695,10 +786,13 @@ export default function App() {
             </div>
             <div className="row">
               <button className="btn mini ghost" onClick={() => void exportData()} data-testid="export-btn">
-                导出我的数据
+                下载信息副本
+              </button>
+              <button className="btn mini ghost" onClick={() => void transferHuman()} data-testid="profile-transfer">
+                联系人工
               </button>
               <button className="btn mini ghost" onClick={() => void revokeAll()} data-testid="revoke-btn">
-                删除并撤回授权
+                撤回授权并删除
               </button>
             </div>
             {exportBlob && (

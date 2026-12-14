@@ -10,6 +10,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test:e2e": "playwright test",
+    "test:contract": "node scripts/contract-test.mjs",
+    "test": "npm run test:contract && npm run test:e2e",
     "mock": "node mock/server.mjs"
   },
   "dependencies": {
