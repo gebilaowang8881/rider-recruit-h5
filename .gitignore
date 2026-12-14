@@ -4,3 +4,6 @@ test-results/
 playwright-report/
 *.log
 .DS_Store
+clawhunt-config.json
+bid_monitor.json
+bid_ledger.json
